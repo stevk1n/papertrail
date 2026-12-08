@@ -29,8 +29,20 @@ node build.mjs
 
 The build writes the Worker to `dist/server/index.js`. Bind a Cloudflare D1 database as `DB` and apply the SQL migrations in `drizzle/` in order. For ChatGPT Sites, set the new Site's `project_id` in `.openai/hosting.json` before building.
 
-## Google sign-in
-
-Create a Google OAuth web client and register your own app origin followed by `/auth/google/callback` as its redirect URI. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as runtime secrets. For the standalone Python server, set `PAPERTRAIL_ORIGIN` to the same app origin.
-
 A new installation starts with a fresh database.
+
+## Backups, navigation, and sharing
+
+- **My Boards** opens your board list. Create a board, name it, or import a Papertrail JSON export as a separate copy.
+- Hold **Space** and drag the canvas to pan, or toggle **Pan** for touch. Click the minimap to jump. The minimap also accepts arrow keys.
+- Use the **Undo** and **Redo** buttons for board edits. Outside text fields, use **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z**. History stays in the current tab.
+- In **Share**, pick **Can edit** or **Can view**. View-only links update as editors make changes. Editors can see teammates' recent pointers.
+
+## Set up Google sign-in
+
+1. Open the Google Cloud console and select or create a project.
+2. In **Google Auth Platform**, configure **Branding** with your app name, support email, and developer contact. Under **Audience**, select **External** if people outside your organisation need access. While publishing status is **Testing**, add the Google accounts that will use the app as test users.
+3. Under **Clients**, choose **Create client → Web application**. Add the exact Papertrail callback under **Authorized redirect URIs**. For Papertrail Team, use `https://papertrail-team-board.scholarlymochi1.chatgpt.site/auth/google/callback`. For local development, use `http://localhost:3000/auth/google/callback`.
+4. Save the client ID and client secret as the server's `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` settings. For Sites use runtime secrets. For the local Python server, set those environment variables and set `PAPERTRAIL_ORIGIN` to your app's origin. Keep the secret out of GitHub and chat.
+5. Apply the database migrations on hosted deployments, then redeploy with those runtime secrets, or restart the local Python server.
+6. Open the board you want to keep and choose **Google sign-in → Continue with Google**. Use a permitted Google account. In another browser, visit Papertrail and sign in with the same account, then open **My Boards** to verify recovery.

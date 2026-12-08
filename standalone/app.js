@@ -51,6 +51,7 @@ function readLocal(key) {
   try { return localStorage.getItem(key); } catch { return null; }
 }
 const suppliedInvite = tokenPattern.test(fragmentToken ?? '');
+const readOnly = /^v_[a-f0-9]{64}$/.test(fragmentToken ?? '');
 let boardToken = suppliedInvite ? fragmentToken : readLocal('papertrail-home-board');
 if (!tokenPattern.test(boardToken ?? '')) boardToken = null;
 const cacheKey = token => 'papertrail-shared:' + token;
@@ -92,6 +93,14 @@ for (const note of board.notes) {
 }
 board.sections.forEach(section => { section.id ??= crypto.randomUUID(); });
 
+function normalizeBoard(data) {
+  for (const item of [...data.notes, ...data.sections]) item.done ??= false;
+  return data;
+}
+
+normalizeBoard(board);
+if (checkpoint) normalizeBoard(checkpoint);
+
 let zoom = 1;
 let manualZoom = false;
 let defaultColor = colors[0];
@@ -103,8 +112,30 @@ let drag = null;
 let noteView = 'all';
 let undoRemoval = null;
 let spotlight = null;
+const past = [];
+const future = [];
+let trackedBoard = structuredClone(board);
+let spaceHeld = false;
+let pan = null;
+let minimapBounds = {width:1,height:1};
+let pointer = null;
+let visitors = [];
+let viewToken = null;
+let makingViewToken = false;
+const visitor = crypto.randomUUID();
+const boardLibraryKey = 'papertrail-board-library';
+let libraryEntries;
+let accountEntries = {};
+try { libraryEntries = JSON.parse(readLocal(boardLibraryKey)) ?? {}; } catch { libraryEntries = {}; }
 
 function save() {
+  if (readOnly) return;
+  normalizeBoard(board);
+  recordHistory();
+  persistChange();
+}
+
+function persistChange() {
   sizeCanvas();
   storeBoard();
   scheduleSync();
@@ -157,11 +188,11 @@ function drawLinks() {
     const hit = document.createElementNS(wires.namespaceURI, 'path');
     hit.setAttribute('d', path);
     hit.setAttribute('class', 'wire-hit');
-    hit.setAttribute('tabindex', '0');
+    if (!readOnly) hit.setAttribute('tabindex', '0');
     hit.setAttribute('role', 'button');
     hit.setAttribute('aria-label', 'Remove connection between ' + (a.title || 'untitled note') + ' and ' + (b.title || 'untitled note'));
     const remove = () => {
-      if (connecting) return;
+      if (readOnly || connecting) return;
       board.links = board.links.filter(link => link[0] !== from || link[1] !== to);
       drawLinks();
       save();
@@ -189,6 +220,8 @@ function sizeCanvas() {
   const height = Math.max(board.height, ...items.map(item => item.y + item.height + 80));
   $('extent').style.width = Math.ceil(width * zoom) + 'px';
   $('extent').style.height = Math.ceil(height * zoom) + 'px';
+  drawMinimap();
+  drawVisitors();
 }
 
 function updateZoom(value) {
@@ -391,6 +424,7 @@ function mountNote(note) {
   });
   const editor = element.querySelector('.note-title');
   editor.textContent = note.title;
+  if (readOnly) editor.contentEditable = 'false';
   editor.addEventListener('input', () => {
     const text = editor.innerText;
     note.title = text.slice(0, 32000);
@@ -407,7 +441,7 @@ function mountNote(note) {
     sizeCanvas();
   }
   resize.addEventListener('pointerdown', event => {
-    if (connecting || event.button !== 0) return;
+    if (readOnly || connecting || event.button !== 0) return;
     noteResize = {pointer: event.pointerId, x: event.clientX, y: event.clientY, width: note.width, height: note.height};
     resize.setPointerCapture(event.pointerId);
     event.preventDefault();
@@ -427,7 +461,7 @@ function mountNote(note) {
     save();
   });
   const select = () => {
-    if (connecting) return;
+    if (readOnly || connecting) return;
     if (active !== note.id) element.style.zIndex = ++front;
     active = note.id;
     updatePalette();
@@ -442,7 +476,7 @@ function mountNote(note) {
   }, true);
   const handle = element.querySelector('.note-top');
   handle.addEventListener('pointerdown', event => {
-    if (connecting || event.button !== 0 || event.target.closest('button')) return;
+    if (readOnly || connecting || event.button !== 0 || event.target.closest('button')) return;
     handle.setPointerCapture(event.pointerId);
     drag = {note, element, x: event.clientX, y: event.clientY, startX: note.x, startY: note.y};
     event.preventDefault();
@@ -460,6 +494,10 @@ function mountNote(note) {
     drag = null;
     save();
   });
+  if (readOnly) {
+    element.classList.add('view-item');
+    element.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  }
   notesLayer.append(element);
   return element;
 }
@@ -527,7 +565,7 @@ function mountSection(section) {
   for (const control of [handle, resize]) {
     let gesture;
     control.addEventListener('pointerdown', event => {
-      if (connecting || event.button !== 0 || (control === handle && event.target.closest('input,button'))) return;
+      if (readOnly || connecting || event.button !== 0 || (control === handle && event.target.closest('input,button'))) return;
       const members = control === handle ? sectionNotes(section).map(note => ({
         note, x: note.x, y: note.y,
         element: notesLayer.querySelector('[data-id="' + note.id + '"]'),
@@ -569,6 +607,11 @@ function mountSection(section) {
   }
 
   refresh();
+  if (readOnly) {
+    element.classList.add('view-item');
+    input.readOnly = true;
+    element.querySelectorAll('button').forEach(button => { button.disabled = true; });
+  }
   $('sections').append(element);
   return input;
 }
@@ -732,12 +775,12 @@ function storeBoard() {
 
 function setSyncNotice(text) {
   const unavailable = text === 'Board unavailable';
-  $('restore-board').hidden = !unavailable || !checkpoint;
+  $('restore-board').hidden = readOnly || !unavailable || !checkpoint;
   $('invite-failure').hidden = !unavailable;
   $('invite-failure').textContent = checkpoint
     ? 'This link no longer exists on the server. You can recover the copy saved in this browser.'
     : 'This board link is unavailable. Ask the person who shared it to copy a fresh link.';
-  for (const id of ['add', 'add-section', 'connect']) $(id).disabled = unavailable && !checkpoint;
+  for (const id of ['add', 'add-section', 'connect']) $(id).disabled = readOnly || (unavailable && !checkpoint);
   if ($('share-dialog').open) showInvite(text);
   if (syncNotice === text) return;
   syncNotice = text;
@@ -835,6 +878,7 @@ function applyBoard(next) {
   board.links = next.links;
   board.width = next.width;
   board.height = next.height;
+  trackedBoard = structuredClone(board);
   sizeCanvas();
   updatePalette();
   updateProgress();
@@ -867,26 +911,26 @@ async function sync() {
       const result = await requestJSON('/api/boards', sent);
       boardToken = result.token;
       try { localStorage.setItem('papertrail-home-board', boardToken); } catch {}
-      checkpoint = result.board;
+      checkpoint = normalizeBoard(result.board);
       revision = result.revision;
     } else {
-      const changes = checkpoint ? boardDelta(checkpoint, sent) : {};
+      const changes = checkpoint && !readOnly ? boardDelta(checkpoint, sent) : {};
       const dirty = Object.keys(changes).length > 0;
       if (dirty) setSyncNotice('Saving…');
-      const url = '/api/boards/' + boardToken;
+      const url = (readOnly ? '/api/view/' : '/api/boards/') + boardToken;
       const result = dirty ? await requestJSON(url, changes) : await requestJSON(url + '?since=' + revision);
       if (drag || noteResize || sectionGestures) return;
       if (result) {
-        checkpoint = result.board;
+        checkpoint = normalizeBoard(result.board);
         revision = result.revision;
         const pending = boardDelta(sent, board);
         applyBoard(reapply(structuredClone(checkpoint), pending));
       }
     }
     storeBoard();
-    setSyncNotice('Saved to board');
+    setSyncNotice(readOnly ? 'View only' : 'Saved to board');
     if ($('share-dialog').open) showInvite();
-    if (checkpoint && Object.keys(boardDelta(checkpoint, board)).length) scheduleSync();
+    if (!readOnly && checkpoint && Object.keys(boardDelta(checkpoint, board)).length) scheduleSync();
   } catch (error) {
     setSyncNotice(error.status === 404 ? 'Board unavailable' : error.status === 400 ? 'Change saved locally only' : 'Offline · saved here');
     if ($('share-dialog').open && !boardToken) $('share-status').textContent = 'The link will be ready when the board connects.';
@@ -897,13 +941,18 @@ async function sync() {
 
 function showInvite(status = syncNotice) {
   const unavailable = status === 'Board unavailable';
+  if ($('share-permission').value === 'view' && !readOnly) {
+    $('copy-link').disabled = !viewToken || unavailable;
+    $('invite-url').value = viewToken && !unavailable ? boardURL(viewToken) : '';
+    return;
+  }
   $('copy-link').disabled = unavailable || !boardToken;
   if (unavailable || !boardToken) {
     $('invite-url').value = '';
     return;
   }
   const teamUrl = readLocal('papertrail-team-copy:' + boardToken);
-  const url = new URL('/', teamUrl || location.origin);
+  const url = new URL(teamUrl ? '/' : location.pathname, teamUrl || location.origin);
   url.hash = 'board=' + boardToken;
   $('team-copy').hidden = !account.teamOrigin || !!teamUrl;
   $('open-team').hidden = !teamUrl;
@@ -934,8 +983,20 @@ async function initializeSync() {
       $('account-dialog').showModal();
     }
   } catch {}
+  if (account.name) {
+    try {
+      const list = await requestJSON('/api/library');
+      accountEntries = Object.fromEntries(list.boards.map(({token,name}) => [token,name]));
+    } catch {}
+  }
   await sync();
+  if (!readOnly && checkpoint && boardToken) await rememberBoard(boardToken).catch(() => {});
   setInterval(sync, 1050);
+  if (!readOnly) {
+    refreshPresence();
+    setInterval(refreshPresence, 1600);
+  }
+  drawMinimap();
 }
 
 $('restore-board').addEventListener('click', async () => {
@@ -946,7 +1007,7 @@ $('restore-board').addEventListener('click', async () => {
   try {
     const result = await requestJSON('/api/boards', board);
     boardToken = result.token;
-    checkpoint = result.board;
+    checkpoint = normalizeBoard(result.board);
     revision = result.revision;
     try { localStorage.setItem('papertrail-home-board', boardToken); } catch {}
     history.replaceState(null, '', '/#board=' + boardToken);
@@ -967,6 +1028,9 @@ $('share').addEventListener('click', () => {
       ? 'Move this board to the team site to create an invite link teammates can open.'
       : 'This preview only opens for its owner. Teammates need a shared deployment link.'
     : 'Anyone who can open this link can edit this board.';
+  $('share-permission').value = readOnly ? 'view' : 'edit';
+  $('share-mode').hidden = readOnly;
+  if (readOnly) $('share-access').textContent = 'This link lets people view the board.';
   $('share-dialog').showModal();
   $('share-status').textContent = boardToken ? '' : 'Creating your board link…';
   $('copy-link').disabled = !boardToken;
@@ -1006,7 +1070,7 @@ $('account').addEventListener('click', async () => {
   $('signout').hidden = !account.name;
   if (account.google && !account.name && !boardToken) await sync();
   $('google-link').hidden = !!account.name || !account.google || !boardToken;
-  $('google-link').href = '/auth/google' + (boardToken ? '?board=' + boardToken + (suppliedInvite ? '&prefer=1' : '') : '');
+  $('google-link').href = '/auth/google' + (boardToken && !readOnly ? '?board=' + boardToken + (suppliedInvite ? '&prefer=1' : '') : '');
   $('account-status').textContent = account.name ? 'Signed in as ' + account.name
     : !account.google ? 'Google sign-in is unavailable until this workspace has a Google OAuth client.'
     : boardToken ? 'Sign in to open your saved board on another device.'
@@ -1014,4 +1078,303 @@ $('account').addEventListener('click', async () => {
   $('account-dialog').showModal();
 });
 window.addEventListener('hashchange', () => location.reload());
-initializeSync();
+
+
+function updateHistoryControls() {
+  $('undo-action').disabled = readOnly || !past.length;
+  $('redo-action').disabled = readOnly || !future.length;
+}
+
+function recordHistory() {
+  const next = structuredClone(board);
+  const redo = boardDelta(trackedBoard, next);
+  const undo = boardDelta(next, trackedBoard);
+  delete redo.width;
+  delete redo.height;
+  delete undo.width;
+  delete undo.height;
+  trackedBoard = next;
+  if (!Object.keys(redo).length) return;
+  past.push({undo, redo});
+  if (past.length > 80) past.shift();
+  future.length = 0;
+  updateHistoryControls();
+}
+
+function historyChange(redoing) {
+  const from = redoing ? future : past;
+  const to = redoing ? past : future;
+  const entry = from.pop();
+  if (readOnly || !entry) return;
+  const wanted = structuredClone(redoing ? entry.redo : entry.undo);
+  const expected = redoing ? entry.undo : entry.redo;
+  for (const key of ['notes', 'sections']) {
+    if (!wanted[key]) continue;
+    const current = new Map(board[key].map(item => [item.id, item]));
+    const previous = new Map((expected[key]?.update ?? []).map(item => [item.id, item]));
+    for (const update of wanted[key].update) {
+      const item = current.get(update.id);
+      const original = previous.get(update.id);
+      for (const field of Object.keys(update)) {
+        if (field !== 'id' && original && item?.[field] !== original[field]) delete update[field];
+      }
+    }
+    const added = new Map((expected[key]?.add ?? []).map(item => [item.id, item]));
+    wanted[key].remove = wanted[key].remove.filter(id => {
+      const original = added.get(id);
+      const item = current.get(id);
+      return !original || (item && Object.keys(original).every(field => item[field] === original[field]));
+    });
+  }
+  const before = structuredClone(board);
+  const next = reapply(structuredClone(board), wanted);
+  const applied = {redo:boardDelta(before, next), undo:boardDelta(next, before)};
+  if (Object.keys(applied.redo).length) {
+    to.push(redoing ? applied : {undo:applied.redo,redo:applied.undo});
+    applyBoard(next);
+    persistChange();
+  }
+  dismissUndo();
+  updateHistoryControls();
+}
+
+function drawMinimap() {
+  const map = $('minimap');
+  const ctx = map.getContext('2d');
+  const width = Math.max(canvas.clientWidth, canvas.scrollWidth) / zoom;
+  const height = Math.max(canvas.clientHeight, canvas.scrollHeight) / zoom;
+  const scale = Math.min(map.width / width, map.height / height);
+  minimapBounds = {width, height, scale, x:(map.width - width * scale) / 2, y:(map.height - height * scale) / 2};
+  const {x, y} = minimapBounds;
+  ctx.clearRect(0, 0, map.width, map.height);
+  ctx.fillStyle = '#f7f8f1';
+  ctx.fillRect(0, 0, map.width, map.height);
+  ctx.fillStyle = '#e2ebdb';
+  for (const section of board.sections) ctx.fillRect(x + section.x * scale, y + section.y * scale, section.width * scale, section.height * scale);
+  const hues = {butter:'#dbc06b',sage:'#98b184',rose:'#cf9fa8',sky:'#94b4cc',lilac:'#b39dc7'};
+  for (const note of board.notes) {
+    if (!noteVisible(note)) continue;
+    ctx.fillStyle = hues[note.color] ?? '#b3b59b';
+    ctx.fillRect(x + note.x * scale, y + note.y * scale, note.width * scale, note.height * scale);
+  }
+  ctx.strokeStyle = '#365845';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x + canvas.scrollLeft / zoom * scale, y + canvas.scrollTop / zoom * scale,
+    canvas.clientWidth / zoom * scale, canvas.clientHeight / zoom * scale);
+}
+
+function setPanStyle() {
+  canvas.classList.toggle('pan-ready', spaceHeld || $('pan-mode').getAttribute('aria-pressed') === 'true');
+}
+
+function goToMap(event) {
+  const map = $('minimap');
+  const rect = map.getBoundingClientRect();
+  const bounds = minimapBounds;
+  const x = ((event.clientX - rect.left) * map.width / rect.width - bounds.x) / bounds.scale;
+  const y = ((event.clientY - rect.top) * map.height / rect.height - bounds.y) / bounds.scale;
+  canvas.scrollTo({left:x * zoom - canvas.clientWidth / 2, top:y * zoom - canvas.clientHeight / 2});
+}
+
+function boardURL(token) {
+  const url = new URL(location.pathname, location.origin);
+  url.hash = 'board=' + token;
+  return url.href;
+}
+
+async function rememberBoard(token, name = accountEntries[token] || libraryEntries[token] || 'Idea board') {
+  if (!token || token.startsWith('v_')) return;
+  libraryEntries[token] = name;
+  try { localStorage.setItem(boardLibraryKey, JSON.stringify(libraryEntries)); } catch {}
+  if (account.name) {
+    await requestJSON('/api/library', {token,name});
+    accountEntries[token] = name;
+  }
+}
+
+function renderLibrary() {
+  const list = $('library-list');
+  list.replaceChildren();
+  const entries = {...libraryEntries, ...accountEntries};
+  $('board-name').value = entries[boardToken] ?? '';
+  $('name-board').disabled = readOnly || !boardToken;
+  for (const [token, name] of Object.entries(entries)) {
+    if (!tokenPattern.test(token) || typeof name !== 'string') continue;
+    const item = document.createElement('li');
+    const link = document.createElement('a');
+    link.href = boardURL(token);
+    link.textContent = name;
+    if (token === boardToken) link.setAttribute('aria-current', 'page');
+    item.append(link);
+    list.append(item);
+  }
+}
+
+async function openLibrary() {
+  $('library-dialog').showModal();
+  $('library-status').textContent = account.name ? 'Saved to your account' : 'Saved in this browser. Sign in with Google to see boards across devices.';
+  renderLibrary();
+  if (account.name) {
+    try {
+      const result = await requestJSON('/api/library');
+      accountEntries = Object.fromEntries(result.boards.map(({token,name}) => [token,name]));
+      renderLibrary();
+    } catch {
+      $('library-status').textContent = 'Showing boards saved in this browser. Account sync is unavailable.';
+    }
+  }
+}
+
+async function createBoard(data, label) {
+  const result = await requestJSON('/api/boards', data);
+  try { await rememberBoard(result.token, label); } catch {}
+  location.assign(boardURL(result.token));
+}
+
+function drawVisitors() {
+  const layer = $('pointers');
+  layer.replaceChildren();
+  $('presence-count').hidden = !visitors.length;
+  $('presence-count').textContent = visitors.length + (visitors.length === 1 ? ' teammate online' : ' teammates online');
+  for (const item of visitors) {
+    if (!Number.isFinite(item.x) || !Number.isFinite(item.y)) continue;
+    const cursor = document.createElement('span');
+    cursor.className = 'visitor-cursor';
+    cursor.style.left = item.x * zoom + 'px';
+    cursor.style.top = item.y * zoom + 'px';
+    cursor.textContent = item.name;
+    layer.append(cursor);
+  }
+}
+
+async function refreshPresence() {
+  if (readOnly || !boardToken || !checkpoint || document.hidden) return;
+  try {
+    const result = await requestJSON('/api/boards/' + boardToken + '/presence', {visitor,...pointer});
+    visitors = result.peers;
+    drawVisitors();
+  } catch {
+    visitors = [];
+    drawVisitors();
+  }
+}
+
+$('undo-action').addEventListener('click', () => historyChange(false));
+$('redo-action').addEventListener('click', () => historyChange(true));
+$('library-open').addEventListener('click', openLibrary);
+$('name-board').addEventListener('click', async () => {
+  const name = $('board-name').value.trim();
+  if (!name || !boardToken || readOnly) return;
+  try {
+    await rememberBoard(boardToken, name);
+    renderLibrary();
+    $('library-status').textContent = 'Board name saved.';
+  } catch {
+    $('library-status').textContent = 'Name saved in this browser. Account sync is unavailable.';
+  }
+});
+$('new-board').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    await createBoard({notes:[],sections:[],links:[],width:1600,height:1050}, 'Untitled board');
+  } catch {
+    $('library-status').textContent = 'Could not create the board. Try again.';
+  } finally {
+    button.disabled = false;
+  }
+});
+$('import-board').addEventListener('click', () => $('choose-backup').click());
+$('choose-backup').addEventListener('change', async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = '';
+  $('import-board').disabled = true;
+  try {
+    if (file.size > 2_000_000) throw new Error('Too large');
+    const data = JSON.parse(await file.text());
+    await createBoard(data, (file.name.replace(/\.json$/i, '').trim() || 'Imported board').slice(0, 100));
+  } catch {
+    $('library-status').textContent = 'Could not import this file. Choose a valid Papertrail JSON backup under 2 MB.';
+  } finally {
+    $('import-board').disabled = false;
+  }
+});
+$('share-permission').addEventListener('change', async () => {
+  showInvite();
+  if ($('share-permission').value !== 'view' || !boardToken || readOnly || viewToken || makingViewToken) return;
+  makingViewToken = true;
+  $('share-status').textContent = 'Creating view-only link…';
+  try {
+    const result = await requestJSON('/api/boards/' + boardToken + '/share', {});
+    viewToken = result.token;
+    $('share-status').textContent = 'View-only link ready.';
+    showInvite();
+  } catch {
+    $('share-status').textContent = 'Could not create the link. Switch back to Can edit, then try again.';
+  } finally {
+    makingViewToken = false;
+  }
+});
+$('pan-mode').addEventListener('click', event => {
+  const button = event.currentTarget;
+  button.setAttribute('aria-pressed', button.getAttribute('aria-pressed') !== 'true');
+  setPanStyle();
+});
+document.addEventListener('keydown', event => {
+  if (event.target.closest('input,textarea,select,[contenteditable="plaintext-only"],dialog')) return;
+  if (event.code === 'Space' && !event.target.closest('button,a')) {
+    event.preventDefault();
+    spaceHeld = true;
+    setPanStyle();
+  }
+  if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z','y'].includes(event.key.toLowerCase())) {
+    event.preventDefault();
+    historyChange(event.shiftKey || event.key.toLowerCase() === 'y');
+  }
+});
+document.addEventListener('keyup', event => {
+  if (event.code !== 'Space') return;
+  spaceHeld = false;
+  setPanStyle();
+});
+window.addEventListener('blur', () => {
+  pointer = null;
+  spaceHeld = false;
+  setPanStyle();
+});
+canvas.addEventListener('pointerdown', event => {
+  if ((!canvas.classList.contains('pan-ready') && event.button !== 1) || event.target.closest('.canvas-footer')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  pan = {id:event.pointerId,x:event.clientX,y:event.clientY,left:canvas.scrollLeft,top:canvas.scrollTop};
+  canvas.setPointerCapture(event.pointerId);
+}, true);
+canvas.addEventListener('pointermove', event => {
+  if (pan?.id === event.pointerId) canvas.scrollTo({left:pan.left + pan.x - event.clientX,top:pan.top + pan.y - event.clientY});
+  const rect = canvas.getBoundingClientRect();
+  pointer = {
+    x:Math.max(0,Math.round((canvas.scrollLeft + event.clientX - rect.left) / zoom)),
+    y:Math.max(0,Math.round((canvas.scrollTop + event.clientY - rect.top) / zoom)),
+  };
+});
+canvas.addEventListener('lostpointercapture', event => { if (event.pointerId === pan?.id) pan = null; });
+canvas.addEventListener('pointerleave', () => { pointer = null; });
+canvas.addEventListener('scroll', drawMinimap);
+$('minimap').addEventListener('pointerdown', goToMap);
+$('minimap').addEventListener('keydown', event => {
+  const delta = arrowOffsets[event.key];
+  if (!delta) return;
+  event.preventDefault();
+  canvas.scrollBy({left:delta[0] * 5,top:delta[1] * 5});
+});
+
+if (readOnly) {
+  for (const id of ['add','add-section','connect','grow']) $(id).disabled = true;
+  $('palette').querySelectorAll('button').forEach(button => { button.disabled = true; });
+  canvas.classList.add('read-only');
+}
+initializeSync().catch(() => {
+  drawMinimap();
+  setInterval(sync, 1050);
+});

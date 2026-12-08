@@ -89,6 +89,55 @@ function applyPatch(board, patch) {
   return cleanBoard(board);
 }
 
+async function library(request, env) {
+  const profile = await getSession(request, env);
+  if (!profile) return json({error:'Sign in first'}, 401);
+  if (request.method === 'GET') {
+    const rows = await env.DB.prepare('SELECT token,name FROM board_library WHERE subject=? ORDER BY updated DESC')
+      .bind(profile.subject).all();
+    return json({boards:rows.results});
+  }
+  if (request.method !== 'POST') return json({error:'Method not allowed'}, 405);
+  let entry;
+  try { entry = await readObject(request); } catch { return json({error:'Invalid board'}, 400); }
+  if (!tokenPattern.test(entry.token ?? '') || typeof entry.name !== 'string' || !entry.name.trim() || entry.name.length > 100) {
+    return json({error:'Invalid board name or link'}, 400);
+  }
+  if (!await env.DB.prepare('SELECT 1 FROM boards WHERE token=?').bind(await digest(entry.token)).first()) {
+    return json({error:'Board not found'}, 404);
+  }
+  await env.DB.prepare('INSERT INTO board_library VALUES (?,?,?,?) ON CONFLICT(subject,token) DO UPDATE SET name=excluded.name,updated=excluded.updated')
+    .bind(profile.subject, entry.token, entry.name.trim(), nowSeconds()).run();
+  return json({ok:true});
+}
+
+async function boardTools(request, env, hashed, token, action) {
+  if (request.method !== 'POST') return json({error:'Method not allowed'}, 405);
+  if (!await env.DB.prepare('SELECT 1 FROM boards WHERE token=?').bind(hashed).first()) {
+    return json({error:'Board not found'}, 404);
+  }
+  if (action === 'share') {
+    const view = 'v_' + await digest('papertrail-view:' + token);
+    await env.DB.prepare('INSERT OR IGNORE INTO board_views VALUES (?,?)').bind(await digest(view), hashed).run();
+    return json({token:view});
+  }
+  let payload;
+  try { payload = await readObject(request); } catch { return json({error:'Invalid presence'}, 400); }
+  if (!tokenPattern.test(payload.visitor ?? '')) return json({error:'Invalid presence'}, 400);
+  const coordinate = value => Number.isFinite(value) && value >= 0 && value <= 1_100_000 ? value : null;
+  const identity = await getSession(request, env);
+  const name = identity?.name && !identity.name.includes('@') ? identity.name : 'Guest ' + payload.visitor.slice(0, 4);
+  const now = nowSeconds();
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM board_presence WHERE seen<?').bind(now - 20),
+    env.DB.prepare('INSERT INTO board_presence VALUES (?,?,?,?,?,?) ON CONFLICT(board,visitor) DO UPDATE SET name=excluded.name,x=excluded.x,y=excluded.y,seen=excluded.seen')
+      .bind(hashed, payload.visitor, name, coordinate(payload.x), coordinate(payload.y), now),
+  ]);
+  const rows = await env.DB.prepare('SELECT visitor,name,x,y FROM board_presence WHERE board=? AND visitor<>? AND seen>=? ORDER BY seen DESC LIMIT 30')
+    .bind(hashed, payload.visitor, now - 20).all();
+  return json({peers:rows.results});
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -105,7 +154,9 @@ export default {
     if (url.pathname === '/auth/google' && method === 'GET') return beginGoogle(env, url);
     if (url.pathname === '/auth/google/callback' && method === 'GET') return finishGoogle(request, env, url);
     if (url.pathname === '/auth/signout' && method === 'POST') return signOut(request, env);
-    if (!url.pathname.startsWith('/api/boards')) return json({error:'Page not found'}, 404);
+    if (url.pathname === '/api/library') return library(request, env);
+    const readOnly = url.pathname.startsWith('/api/view/');
+    if (!readOnly && !url.pathname.startsWith('/api/boards')) return json({error:'Page not found'}, 404);
     if (!env.DB) return json({error:'Board storage is unavailable'}, 503);
     if (url.pathname === '/api/boards' && method === 'POST') {
       let board;
@@ -114,10 +165,18 @@ export default {
       await env.DB.prepare('INSERT INTO boards VALUES (?,1,?)').bind(await digest(token), JSON.stringify(board)).run();
       return json({token, revision:1, board}, 201);
     }
-    const token = url.pathname.slice('/api/boards/'.length);
-    if (!tokenPattern.test(token)) return json({error:'Board not found'}, 404);
+    const [, , , token, action, remainder] = url.pathname.split('/');
+    if (!tokenPattern.test(token ?? '') || remainder !== undefined || (readOnly && (action || !token.startsWith('v_')))) {
+      return json({error:'Board not found'}, 404);
+    }
+    if (!readOnly && token.startsWith('v_')) return json({error:'Board not found'}, 404);
+    if (readOnly && method !== 'GET') return json({error:'View-only link'}, 403);
     const hashed = await digest(token);
-    const select = () => env.DB.prepare('SELECT revision,data FROM boards WHERE token=?').bind(hashed).first();
+    if (!readOnly && (action === 'share' || action === 'presence')) return boardTools(request, env, hashed, token, action);
+    if (action) return json({error:'Board not found'}, 404);
+    const select = () => env.DB.prepare(readOnly
+      ? 'SELECT b.revision,b.data FROM board_views v JOIN boards b ON b.token=v.board WHERE v.token=?'
+      : 'SELECT revision,data FROM boards WHERE token=?').bind(hashed).first();
     if (method === 'PUT') {
       let board;
       try { board = cleanBoard(await readObject(request)); } catch { return json({error:'Invalid board data'}, 400); }

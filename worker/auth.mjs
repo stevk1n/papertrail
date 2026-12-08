@@ -25,7 +25,7 @@ async function getSession(request, env) {
   const token = readCookie(request, sessionCookie);
   if (!token || !env.DB) return null;
   return env.DB.prepare(
-    'SELECT a.name,a.board FROM papertrail_sessions s JOIN papertrail_accounts a ON s.subject=a.subject WHERE s.token=? AND s.expires>?',
+    'SELECT a.subject,a.name,a.board FROM papertrail_sessions s JOIN papertrail_accounts a ON s.subject=a.subject WHERE s.token=? AND s.expires>?',
   ).bind(await digest(token), nowSeconds()).first();
 }
 

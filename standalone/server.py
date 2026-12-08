@@ -159,7 +159,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def session(self, conn):
         return conn.execute(
-            'SELECT a.name,a.board FROM sessions s JOIN accounts a ON s.subject=a.subject WHERE s.token=? AND s.expires>?',
+            'SELECT a.name,a.board,a.subject FROM sessions s JOIN accounts a ON s.subject=a.subject WHERE s.token=? AND s.expires>?',
             (digest(self.cookie('papertrail_session')), int(time.time())),
         ).fetchone()
 
@@ -172,9 +172,12 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = urlsplit(self.path).path
         route = BOARD_PATH.fullmatch(path)
-        if route:
+        view = re.fullmatch(r'/api/view/(v_[a-f0-9]{64})', path)
+        if route or view:
+            query = ('SELECT b.revision,b.data FROM board_views v JOIN boards b ON b.token=v.board WHERE v.token=?'
+                     if view else 'SELECT revision,data FROM boards WHERE token=?')
             with closing(open_db()) as conn:
-                row = conn.execute('SELECT revision,data FROM boards WHERE token=?', (digest(route[1]),)).fetchone()
+                row = conn.execute(query, (digest((view or route)[1]),)).fetchone()
             if not row:
                 self.json(404, {'error': 'Board not found'})
             elif parse_qs(urlsplit(self.path).query).get('since') == [str(row[0])]:
@@ -182,6 +185,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self.end_headers()
             else:
                 self.json(200, {'revision': row[0], 'board': json.loads(row[1])})
+        elif path == '/api/library':
+            self.library()
         elif path == '/api/session':
             with closing(open_db()) as conn:
                 profile = self.session(conn)
@@ -206,9 +211,65 @@ class Handler(SimpleHTTPRequestHandler):
             self.redirect('/', [('papertrail_session', '', 0)])
             return
         try:
-            self.write_board(path, self.payload())
+            data = self.payload()
+            if path == '/api/library':
+                self.library(data)
+            elif path.startswith('/api/view/'):
+                self.json(403, {'error': 'View-only link'})
+            else:
+                tool = re.fullmatch(r'/api/boards/([A-Za-z0-9_-]{32,100})/(share|presence)', path)
+                if tool:
+                    self.board_tool(tool[1], tool[2], data)
+                else:
+                    self.write_board(path, data)
         except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
             self.json(400, {'error': 'Invalid board data'})
+
+    def library(self, data=None):
+        with closing(open_db()) as conn, conn:
+            profile = self.session(conn)
+            if not profile:
+                self.json(401, {'error': 'Sign in first'})
+                return
+            if data is None:
+                rows = conn.execute('SELECT token,name FROM board_library WHERE subject=? ORDER BY updated DESC', (profile[2],))
+                self.json(200, {'boards': [{'token': token, 'name': name} for token, name in rows]})
+                return
+            token, name = data.get('token'), data.get('name')
+            if not contains_token(token) or not isinstance(name, str) or not name.strip() or len(name) > 100:
+                raise ValueError('Invalid board')
+            if not conn.execute('SELECT 1 FROM boards WHERE token=?', (digest(token),)).fetchone():
+                self.json(404, {'error': 'Board not found'})
+                return
+            conn.execute('INSERT INTO board_library VALUES (?,?,?,?) ON CONFLICT(subject,token) DO UPDATE SET name=excluded.name,updated=excluded.updated',
+                         (profile[2], token, name.strip(), int(time.time())))
+        self.json(200, {'ok': True})
+
+    def board_tool(self, token, action, data):
+        hashed = digest(token)
+        with closing(open_db()) as conn, conn:
+            if not conn.execute('SELECT 1 FROM boards WHERE token=?', (hashed,)).fetchone():
+                self.json(404, {'error': 'Board not found'})
+                return
+            if action == 'share':
+                view = 'v_' + digest('papertrail-view:' + token)
+                conn.execute('INSERT OR IGNORE INTO board_views VALUES (?,?)', (digest(view), hashed))
+                result = {'token': view}
+            else:
+                visitor = data['visitor']
+                if not contains_token(visitor):
+                    raise ValueError('Invalid visitor')
+                x, y = (value if valid_number(value, 0) else None for value in (data.get('x'), data.get('y')))
+                profile = self.session(conn)
+                name = profile[0] if profile and '@' not in profile[0] else 'Guest ' + visitor[:4]
+                now = int(time.time())
+                conn.execute('DELETE FROM board_presence WHERE seen<?', (now - 20,))
+                conn.execute('INSERT INTO board_presence VALUES (?,?,?,?,?,?) ON CONFLICT(board,visitor) DO UPDATE SET name=excluded.name,x=excluded.x,y=excluded.y,seen=excluded.seen',
+                             (hashed, visitor, name, x, y, now))
+                rows = conn.execute('SELECT visitor,name,x,y FROM board_presence WHERE board=? AND visitor<>? AND seen>=? ORDER BY seen DESC LIMIT 30',
+                                    (hashed, visitor, now - 20))
+                result = {'peers': [dict(zip(('visitor','name','x','y'), row)) for row in rows]}
+        self.json(200, result)
 
     def write_board(self, path, data):
         route = BOARD_PATH.fullmatch(path)
@@ -320,5 +381,10 @@ if __name__ == '__main__':
             CREATE TABLE IF NOT EXISTS oauth(state TEXT PRIMARY KEY, verifier TEXT NOT NULL, board TEXT NOT NULL, expires INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS accounts(subject TEXT PRIMARY KEY, name TEXT NOT NULL, board TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, subject TEXT NOT NULL, expires INTEGER NOT NULL);
+        """)
+        conn.executescript("""
+            CREATE TABLE IF NOT EXISTS board_views (token TEXT PRIMARY KEY, board TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS board_library (subject TEXT NOT NULL, token TEXT NOT NULL, name TEXT NOT NULL, updated INTEGER NOT NULL, PRIMARY KEY(subject,token));
+            CREATE TABLE IF NOT EXISTS board_presence (board TEXT NOT NULL, visitor TEXT NOT NULL, name TEXT NOT NULL, x REAL, y REAL, seen INTEGER NOT NULL, PRIMARY KEY(board,visitor));
         """)
     ThreadingHTTPServer(('0.0.0.0', int(os.getenv('PORT', '3000'))), Handler).serve_forever()

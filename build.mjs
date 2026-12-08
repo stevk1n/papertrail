@@ -1,4 +1,4 @@
-import {mkdir, readFile, writeFile, copyFile} from 'node:fs/promises';
+import {mkdir, readFile, readdir, writeFile, copyFile} from 'node:fs/promises';
 const assets = {};
 for (const [route, file, type] of [
   ['/', 'index.html', 'text/html;charset=utf-8'],
@@ -10,4 +10,6 @@ const source = await readFile('worker/index.mjs', 'utf8');
 const auth = await readFile('worker/auth.mjs', 'utf8');
 await writeFile('dist/server/index.js', source + '\n' + auth + '\nconst assets = ' + JSON.stringify(assets) + ';\n');
 await copyFile('.openai/hosting.json', 'dist/.openai/hosting.json');
-await copyFile('drizzle/0000_boards.sql', 'dist/drizzle/0000_boards.sql');
+for (const file of await readdir('drizzle')) {
+  if (file.endsWith('.sql')) await copyFile('drizzle/' + file, 'dist/drizzle/' + file);
+}
