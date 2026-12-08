@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="style.css">
 <script defer src="app.js"></script>
 </head>
-<body>
+<body class="checking-account">
 <aside>
   <div class="brand"><span class="logo"><i data-icon="layers"></i></span><div>Papertrail<small>YOUR IDEA WORKSPACE</small></div></div>
   <div class="side-content">
@@ -25,9 +25,9 @@
   <div class="help"><i data-icon="help"></i><div><strong>Make it yours</strong><p>Drag notes into sections. Use Connect to link related ideas.</p></div></div>
 </aside>
 <main>
-  <header><div class="breadcrumb"><i data-icon="grid"></i><span>Workspace</span><span class="slash">/</span><strong>Idea board</strong></div><div class="header-tools"><button id="library-open" class="secondary">My Boards</button><span id="presence-count" hidden></span><div class="saved" role="status"><i data-icon="cloud"></i><span>Saved on this device</span></div><button id="share" class="secondary"><i data-icon="link"></i> Share</button><button id="account" class="secondary">Google sign-in</button></div></header>
+  <header><div class="breadcrumb"><i data-icon="grid"></i><span>Workspace</span><span class="slash">/</span><strong>Idea board</strong></div><div class="header-tools"><button id="library-open" class="secondary">My Boards</button><span id="presence-count" hidden></span><div class="saved" role="status"><i data-icon="cloud"></i><span>Saved on this device</span></div><button id="share" class="secondary"><i data-icon="link"></i> Collaborate</button><button id="account" class="secondary">Sign in</button></div></header>
   <section class="intro">
-    <div><h1>Idea board<span>.</span></h1><p>A place to collect your thoughts and see how they fit together.</p></div>
+    <div><h1><span id="board-title">Idea board</span><span>.</span></h1><p>A place to collect your thoughts and see how they fit together.</p></div>
     <div class="actions">
       <button id="undo-action" class="secondary" title="Undo board change" aria-label="Undo board change" disabled>↶</button>
       <button id="redo-action" class="secondary" title="Redo board change" aria-label="Redo board change" disabled>↷</button>
@@ -64,7 +64,11 @@
     <ul id="library-list"></ul>
     <label for="board-name">Board name</label>
     <div class="invite-control"><input id="board-name" maxlength="100" placeholder="Board name"><button id="name-board" class="secondary">Save name</button></div>
-    <div class="backup-actions"><button id="new-board" class="primary">New board</button><button id="import-board" class="secondary">Import JSON</button><input type="file" id="choose-backup" accept=".json,application/json" hidden></div>
+    <label for="new-board-name">New board name</label>
+    <div class="invite-control"><input id="new-board-name" maxlength="100" placeholder="e.g. Sprint planning"><button id="new-board" class="primary">New board</button></div>
+    <label for="join-board-url">Invite link</label>
+    <div class="invite-control"><input id="join-board-url" type="url" placeholder="Paste a Papertrail board link"><button id="join-board" class="secondary">Join board</button></div>
+    <div class="backup-actions"><button id="import-board" class="secondary">Import JSON</button><input type="file" id="choose-backup" accept=".json,application/json" hidden></div>
   </dialog>
   <dialog id="find-dialog">
     <form method="dialog"><button class="dialog-close" aria-label="Close">×</button></form>
@@ -85,10 +89,10 @@
   </dialog>
   <dialog id="account-dialog">
     <form method="dialog"><button class="dialog-close" aria-label="Close">×</button></form>
-    <h2>Google sign-in</h2>
+    <h2>Account</h2>
     <p id="account-status"></p>
-    <a id="google-link" class="primary" hidden>Continue with Google</a>
-    <form id="signout" action="/auth/signout" method="post" hidden><button class="secondary">Sign out</button></form>
+    <a id="signin-link" class="primary" target="_top" hidden>Continue with ChatGPT</a>
+    <div class="backup-actions"><a id="chatgpt-signout" class="secondary" href="/signout-with-chatgpt" target="_top" hidden>Sign out</a><form id="signout" action="/auth/signout" method="post" hidden><button class="secondary">Sign out</button></form></div>
   </dialog>
 </main>
 </body>

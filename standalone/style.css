@@ -106,8 +106,8 @@ dialog label{display:block;margin-bottom:5px}
 .invite-control{display:flex;gap:7px}
 .invite-control input{min-width:0;flex:1;border:1px solid #c8d6c3;border-radius:7px;padding:7px}
 #share-status:empty{display:none}
-#google-link{text-decoration:none;display:inline-block}
-#google-link[hidden]{display:none}
+#signin-link{text-decoration:none;display:inline-block}
+#signin-link[hidden]{display:none}
 @media(max-width:720px){.breadcrumb>span,.breadcrumb>strong{display:none}.header-tools{gap:6px}.header-tools .saved span{display:inline;font-size:10px}.header-tools .saved{gap:4px}.header-tools .saved svg{display:none}}
 .section-header .section-check{margin-left:0;flex:none}
 .section-header .section-check[aria-checked=true]{background:#385743;border-color:#385743;color:white}
@@ -161,3 +161,10 @@ button:disabled{opacity:.55;cursor:default}
 #canvas.read-only .wire-hit{pointer-events:none}
 .view-item button{opacity:0}
 @media(max-width:720px){#navigation-tools{padding:0 12px 12px}#presence-count{display:none}.header-tools button{padding-inline:6px}}
+
+.checking-account #world{visibility:hidden}
+#board-title{color:inherit;overflow-wrap:anywhere}
+#new-board-name,#join-board-url{margin-bottom:9px}
+#library-dialog label{margin-top:8px}
+#chatgpt-signout{text-decoration:none}
+#join-board{white-space:nowrap}

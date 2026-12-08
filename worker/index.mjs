@@ -89,6 +89,15 @@ function applyPatch(board, patch) {
   return cleanBoard(board);
 }
 
+function boardAccountWrites(env, identity, token, name) {
+  return [
+    env.DB.prepare('INSERT INTO board_library VALUES (?,?,?,?) ON CONFLICT(subject,token) DO UPDATE SET name=excluded.name,updated=excluded.updated')
+      .bind(identity.subject, token, name, Date.now()),
+    env.DB.prepare('INSERT INTO papertrail_accounts VALUES (?,?,?) ON CONFLICT(subject) DO UPDATE SET name=excluded.name,board=excluded.board')
+      .bind(identity.subject, identity.name, token),
+  ];
+}
+
 async function library(request, env) {
   const profile = await getSession(request, env);
   if (!profile) return json({error:'Sign in first'}, 401);
@@ -106,8 +115,7 @@ async function library(request, env) {
   if (!await env.DB.prepare('SELECT 1 FROM boards WHERE token=?').bind(await digest(entry.token)).first()) {
     return json({error:'Board not found'}, 404);
   }
-  await env.DB.prepare('INSERT INTO board_library VALUES (?,?,?,?) ON CONFLICT(subject,token) DO UPDATE SET name=excluded.name,updated=excluded.updated')
-    .bind(profile.subject, entry.token, entry.name.trim(), nowSeconds()).run();
+  await env.DB.batch(boardAccountWrites(env, profile, entry.token, entry.name.trim()));
   return json({ok:true});
 }
 
@@ -149,21 +157,27 @@ export default {
     if ((method === 'POST' || method === 'PUT') && request.headers.get('Sec-Fetch-Site') === 'cross-site') return json({error:'Cross-site request'}, 403);
     if (url.pathname === '/api/session' && method === 'GET') {
       const profile = await getSession(request, env);
-      return json({google:googleConfigured(env), name:profile?.name ?? null, board:profile?.board ?? null});
+      return json({provider:'chatgpt', name:profile?.name ?? null, board:profile?.board ?? null});
     }
-    if (url.pathname === '/auth/google' && method === 'GET') return beginGoogle(env, url);
-    if (url.pathname === '/auth/google/callback' && method === 'GET') return finishGoogle(request, env, url);
-    if (url.pathname === '/auth/signout' && method === 'POST') return signOut(request, env);
     if (url.pathname === '/api/library') return library(request, env);
     const readOnly = url.pathname.startsWith('/api/view/');
     if (!readOnly && !url.pathname.startsWith('/api/boards')) return json({error:'Page not found'}, 404);
     if (!env.DB) return json({error:'Board storage is unavailable'}, 503);
     if (url.pathname === '/api/boards' && method === 'POST') {
       let board;
-      try { board = cleanBoard(await readObject(request)); } catch { return json({error:'Invalid board data'}, 400); }
+      let name;
+      try {
+        const data = await readObject(request);
+        board = cleanBoard(data);
+        name = data.libraryName;
+        if (name !== undefined && (typeof name !== 'string' || !name.trim() || name.length > 100)) throw new Error('Invalid name');
+      } catch { return json({error:'Invalid board data or name'}, 400); }
       const token = [...crypto.getRandomValues(new Uint8Array(32))].map(byte => byte.toString(16).padStart(2, '0')).join('');
-      await env.DB.prepare('INSERT INTO boards VALUES (?,1,?)').bind(await digest(token), JSON.stringify(board)).run();
-      return json({token, revision:1, board}, 201);
+      const create = env.DB.prepare('INSERT INTO boards VALUES (?,1,?)').bind(await digest(token), JSON.stringify(board));
+      const identity = name ? chatGPTIdentity(request) : null;
+      if (identity) await env.DB.batch([create, ...boardAccountWrites(env, identity, token, name.trim())]);
+      else await create.run();
+      return json({token, revision:1, board, accountSaved:!!identity}, 201);
     }
     const [, , , token, action, remainder] = url.pathname.split('/');
     if (!tokenPattern.test(token ?? '') || remainder !== undefined || (readOnly && (action || !token.startsWith('v_')))) {

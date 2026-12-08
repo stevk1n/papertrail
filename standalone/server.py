@@ -241,9 +241,13 @@ class Handler(SimpleHTTPRequestHandler):
             if not conn.execute('SELECT 1 FROM boards WHERE token=?', (digest(token),)).fetchone():
                 self.json(404, {'error': 'Board not found'})
                 return
-            conn.execute('INSERT INTO board_library VALUES (?,?,?,?) ON CONFLICT(subject,token) DO UPDATE SET name=excluded.name,updated=excluded.updated',
-                         (profile[2], token, name.strip(), int(time.time())))
+            self.save_library_entry(conn, profile, token, name.strip())
         self.json(200, {'ok': True})
+
+    def save_library_entry(self, conn, profile, token, name):
+        conn.execute('INSERT INTO board_library VALUES (?,?,?,?) ON CONFLICT(subject,token) DO UPDATE SET name=excluded.name,updated=excluded.updated',
+                     (profile[2], token, name, time.time_ns() // 1000000))
+        conn.execute('UPDATE accounts SET board=? WHERE subject=?', (token, profile[2]))
 
     def board_tool(self, token, action, data):
         hashed = digest(token)
@@ -276,11 +280,17 @@ class Handler(SimpleHTTPRequestHandler):
         if path == '/api/team-copy':
             self.team_copy(data)
         elif path == '/api/boards':
+            name = data.pop('libraryName', None)
             validate_board(data)
+            if name is not None and (not isinstance(name, str) or not name.strip() or len(name) > 100):
+                raise ValueError('Invalid board name')
             token = secrets.token_urlsafe(32)
             with closing(open_db()) as conn, conn:
+                profile = self.session(conn) if name else None
                 conn.execute('INSERT INTO boards VALUES (?,1,?)', (digest(token), json_bytes(data)))
-            self.json(201, {'token': token, 'revision': 1, 'board': data})
+                if profile:
+                    self.save_library_entry(conn, profile, token, name.strip())
+            self.json(201, {'token': token, 'revision': 1, 'board': data, 'accountSaved': bool(profile)})
         elif route:
             with closing(open_db()) as conn, conn:
                 conn.execute('BEGIN IMMEDIATE')

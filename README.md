@@ -38,11 +38,12 @@ A new installation starts with a fresh database.
 - Use the **Undo** and **Redo** buttons for board edits. Outside text fields, use **Ctrl/Cmd+Z** and **Ctrl/Cmd+Shift+Z**. History stays in the current tab.
 - In **Share**, pick **Can edit** or **Can view**. View-only links update as editors make changes. Editors can see teammates' recent pointers.
 
-## Set up Google sign-in
+## Sign in and share boards
 
-1. Open the Google Cloud console and select or create a project.
-2. In **Google Auth Platform**, configure **Branding** with your app name, support email, and developer contact. Under **Audience**, select **External** if people outside your organisation need access. While publishing status is **Testing**, add the Google accounts that will use the app as test users.
-3. Under **Clients**, choose **Create client → Web application**. Add the exact Papertrail callback under **Authorized redirect URIs**. For Papertrail Team, use `https://papertrail-team-board.scholarlymochi1.chatgpt.site/auth/google/callback`. For local development, use `http://localhost:3000/auth/google/callback`.
-4. Save the client ID and client secret as the server's `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` settings. For Sites use runtime secrets. For the local Python server, set those environment variables and set `PAPERTRAIL_ORIGIN` to your app's origin. Keep the secret out of GitHub and chat.
-5. Apply the database migrations on hosted deployments, then redeploy with those runtime secrets, or restart the local Python server.
-6. Open the board you want to keep and choose **Google sign-in → Continue with Google**. Use a permitted Google account. In another browser, visit Papertrail and sign in with the same account, then open **My Boards** to verify recovery.
+On ChatGPT Sites, choose **Sign in with ChatGPT**. Papertrail uses the account identity supplied by Sites and does not need a separate OAuth client. **My Boards** shows your account's named boards. The most recently opened board is restored when you sign in on a different device.
+
+To work together, open **Collaborate**, choose **Can edit**, and copy the link. Your teammate can open the link directly or paste it into **My Boards → Join board**. Choose **Can view** to let someone follow updates without editing. Treat edit links as credentials for a board.
+
+The standalone Python server can optionally use Google OAuth. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `PAPERTRAIL_ORIGIN` in the server environment. Register the same app origin followed by `/auth/google/callback` in the Google Cloud web client. Never commit the client secret.
+
+See the [account and collaboration bug-testing log](docs/bug-testing.md).

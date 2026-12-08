@@ -129,7 +129,7 @@ let accountEntries = {};
 try { libraryEntries = JSON.parse(readLocal(boardLibraryKey)) ?? {}; } catch { libraryEntries = {}; }
 
 function save() {
-  if (readOnly) return;
+  if (readOnly || !accountReady) return;
   normalizeBoard(board);
   recordHistory();
   persistChange();
@@ -902,15 +902,21 @@ function scheduleSync(delay = 220) {
 }
 
 async function sync() {
-  if (syncing || drag || noteResize || sectionGestures) return;
+  if (!accountReady || syncing || drag || noteResize || sectionGestures) return;
   syncing = true;
   try {
     const sent = structuredClone(board);
     if (!boardToken) {
       setSyncNotice('Saving…');
-      const result = await requestJSON('/api/boards', sent);
+      const result = await requestJSON('/api/boards', account.name ? {...sent,libraryName:'Untitled board'} : sent);
       boardToken = result.token;
-      try { localStorage.setItem('papertrail-home-board', boardToken); } catch {}
+      if (account.name && result.accountSaved) {
+        accountEntries[boardToken] = 'Untitled board';
+        account.board = boardToken;
+      }
+      if (!account.name) {
+        try { localStorage.setItem('papertrail-home-board', boardToken); } catch {}
+      }
       checkpoint = normalizeBoard(result.board);
       revision = result.revision;
     } else {
@@ -928,6 +934,7 @@ async function sync() {
       }
     }
     storeBoard();
+    refreshBoardTitle();
     setSyncNotice(readOnly ? 'View only' : 'Saved to board');
     if ($('share-dialog').open) showInvite();
     if (!readOnly && checkpoint && Object.keys(boardDelta(checkpoint, board)).length) scheduleSync();
@@ -967,30 +974,52 @@ function showInvite(status = syncNotice) {
 }
 
 let account = {};
+let accountReady = false;
+let accountLibraryLoaded = false;
+const accountIntentKey = 'papertrail-account-intent';
 async function initializeSync() {
   document.querySelector('.saved span').textContent = syncNotice;
   try {
     account = await requestJSON('/api/session');
-    if (!suppliedInvite && tokenPattern.test(account.board ?? '') && boardToken !== account.board) {
-      location.replace('/#board=' + account.board);
-      location.reload();
+    $('account').textContent = account.name ? 'Account' : account.provider === 'chatgpt' ? 'Sign in with ChatGPT' : 'Sign in';
+    if (account.name) {
+      try {
+        const list = await requestJSON('/api/library');
+        accountEntries = Object.fromEntries(list.boards.map(({token,name}) => [token,name]));
+        accountLibraryLoaded = true;
+      } catch {}
+      let intent = null;
+      try { intent = JSON.parse(sessionStorage.getItem(accountIntentKey)); } catch {}
+      if (intent && tokenPattern.test(intent.token ?? '') && (intent.invite || !account.board)) {
+        await rememberBoard(intent.token, accountEntries[intent.token] || libraryEntries[intent.token] || 'Idea board').catch(() => {});
+      }
+      try { sessionStorage.removeItem(accountIntentKey); } catch {}
+      if (!suppliedInvite) {
+        if (tokenPattern.test(account.board ?? '')) {
+          location.replace(boardURL(account.board));
+          location.reload();
+          return;
+        }
+        boardToken = null;
+        checkpoint = null;
+        revision = 0;
+        applyBoard(emptyBoard());
+      }
+    }
+  } catch {
+    if (!suppliedInvite && account.name) {
+      boardToken = null;
+      checkpoint = null;
+      applyBoard(emptyBoard());
+      setSyncNotice('Account library unavailable');
       return;
     }
-    if (account.name) $('account').textContent = 'Account';
-    if (new URLSearchParams(location.search).get('auth') === 'failed') {
-      history.replaceState(null, '', '/' + location.hash);
-      $('account-status').textContent = 'Google sign-in did not finish. You can try again from the account menu.';
-      $('account-dialog').showModal();
-    }
-  } catch {}
-  if (account.name) {
-    try {
-      const list = await requestJSON('/api/library');
-      accountEntries = Object.fromEntries(list.boards.map(({token,name}) => [token,name]));
-    } catch {}
   }
+  accountReady = true;
   await sync();
-  if (!readOnly && checkpoint && boardToken) await rememberBoard(boardToken).catch(() => {});
+  document.body.classList.remove('checking-account');
+  if (!readOnly && checkpoint && boardToken && (!account.name || accountLibraryLoaded)) await rememberBoard(boardToken).catch(() => {});
+  refreshBoardTitle();
   setInterval(sync, 1050);
   if (!readOnly) {
     refreshPresence();
@@ -1065,16 +1094,22 @@ $('copy-link').addEventListener('click', async () => {
     $('share-status').textContent = 'Copy the selected link to share it.';
   }
 });
-$('account').addEventListener('click', async () => {
-  try { account = await requestJSON('/api/session'); } catch {}
-  $('signout').hidden = !account.name;
-  if (account.google && !account.name && !boardToken) await sync();
-  $('google-link').hidden = !!account.name || !account.google || !boardToken;
-  $('google-link').href = '/auth/google' + (boardToken && !readOnly ? '?board=' + boardToken + (suppliedInvite ? '&prefer=1' : '') : '');
+$('signin-link').addEventListener('click', () => {
+  if (readOnly) return;
+  try { sessionStorage.setItem(accountIntentKey, JSON.stringify({token:boardToken, invite:suppliedInvite})); } catch {}
+});
+$('account').addEventListener('click', () => {
+  const native = account.provider === 'chatgpt';
+  $('signout').hidden = !account.name || native;
+  $('chatgpt-signout').hidden = !account.name || !native;
+  $('signin-link').hidden = !!account.name || (!native && !account.google);
+  $('signin-link').href = native ? '/signin-with-chatgpt'
+    : '/auth/google' + (boardToken && !readOnly ? '?board=' + boardToken : '');
+  $('signin-link').textContent = native ? 'Continue with ChatGPT' : 'Continue with Google';
   $('account-status').textContent = account.name ? 'Signed in as ' + account.name
-    : !account.google ? 'Google sign-in is unavailable until this workspace has a Google OAuth client.'
-    : boardToken ? 'Sign in to open your saved board on another device.'
-    : 'Connect to the board before signing in.';
+    : native ? 'Sign in to save your boards across devices.'
+    : account.google ? 'Sign in to save your boards across devices.'
+    : 'Account sign-in is unavailable on this server.';
   $('account-dialog').showModal();
 });
 window.addEventListener('hashchange', () => location.reload());
@@ -1182,20 +1217,33 @@ function boardURL(token) {
   return url.href;
 }
 
-async function rememberBoard(token, name = accountEntries[token] || libraryEntries[token] || 'Idea board') {
+function emptyBoard() {
+  return {notes:[],sections:[],links:[],width:1600,height:1050};
+}
+
+function refreshBoardTitle() {
+  const entries = account.name ? accountEntries : libraryEntries;
+  $('board-title').textContent = entries[boardToken] || 'Idea board';
+}
+
+async function rememberBoard(token, name = account.name ? (accountEntries[token] || 'Shared board') : (libraryEntries[token] || 'Idea board')) {
   if (!token || token.startsWith('v_')) return;
-  libraryEntries[token] = name;
-  try { localStorage.setItem(boardLibraryKey, JSON.stringify(libraryEntries)); } catch {}
   if (account.name) {
+    if (accountEntries[token] === name && account.board === token) return;
     await requestJSON('/api/library', {token,name});
     accountEntries[token] = name;
+    account.board = token;
+  } else {
+    libraryEntries[token] = name;
+    try { localStorage.setItem(boardLibraryKey, JSON.stringify(libraryEntries)); } catch {}
   }
+  refreshBoardTitle();
 }
 
 function renderLibrary() {
   const list = $('library-list');
   list.replaceChildren();
-  const entries = {...libraryEntries, ...accountEntries};
+  const entries = account.name ? accountEntries : libraryEntries;
   $('board-name').value = entries[boardToken] ?? '';
   $('name-board').disabled = readOnly || !boardToken;
   for (const [token, name] of Object.entries(entries)) {
@@ -1205,6 +1253,16 @@ function renderLibrary() {
     link.href = boardURL(token);
     link.textContent = name;
     if (token === boardToken) link.setAttribute('aria-current', 'page');
+    else link.addEventListener('click', async event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      try {
+        await flushBoard();
+        location.assign(link.href);
+      } catch {
+        $('library-status').textContent = 'Wait for this board to save before switching.';
+      }
+    });
     item.append(link);
     list.append(item);
   }
@@ -1212,22 +1270,38 @@ function renderLibrary() {
 
 async function openLibrary() {
   $('library-dialog').showModal();
-  $('library-status').textContent = account.name ? 'Saved to your account' : 'Saved in this browser. Sign in with Google to see boards across devices.';
+  $('library-status').textContent = account.name ? 'Saved to your account' : 'Saved in this browser. Sign in to see boards across devices.';
   renderLibrary();
   if (account.name) {
     try {
       const result = await requestJSON('/api/library');
       accountEntries = Object.fromEntries(result.boards.map(({token,name}) => [token,name]));
+      accountLibraryLoaded = true;
       renderLibrary();
     } catch {
-      $('library-status').textContent = 'Showing boards saved in this browser. Account sync is unavailable.';
+      $('library-status').textContent = 'Could not refresh your account library. Try again.';
     }
   }
 }
 
+function hasPendingEdits() {
+  return !readOnly && !!checkpoint && Object.keys(boardDelta(checkpoint, board)).length > 0;
+}
+
+async function flushBoard() {
+  const deadline = Date.now() + 2700;
+  while (Date.now() < deadline && (syncing || hasPendingEdits())) {
+    if (!syncing) await sync();
+    if (syncing || hasPendingEdits()) await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  if (syncing || hasPendingEdits()) throw new Error('Board has unsaved changes');
+}
+
 async function createBoard(data, label) {
-  const result = await requestJSON('/api/boards', data);
-  try { await rememberBoard(result.token, label); } catch {}
+  await flushBoard();
+  const result = await requestJSON('/api/boards', {...data,libraryName:label});
+  if (account.name && !result.accountSaved) throw new Error('Could not save to account');
+  if (!account.name) await rememberBoard(result.token, label);
   location.assign(boardURL(result.token));
 }
 
@@ -1270,16 +1344,33 @@ $('name-board').addEventListener('click', async () => {
     renderLibrary();
     $('library-status').textContent = 'Board name saved.';
   } catch {
-    $('library-status').textContent = 'Name saved in this browser. Account sync is unavailable.';
+    $('library-status').textContent = 'Could not save the board name. Try again.';
   }
 });
 $('new-board').addEventListener('click', async event => {
   const button = event.currentTarget;
   button.disabled = true;
   try {
-    await createBoard({notes:[],sections:[],links:[],width:1600,height:1050}, 'Untitled board');
+    await createBoard(emptyBoard(), $('new-board-name').value.trim() || 'Untitled board');
   } catch {
-    $('library-status').textContent = 'Could not create the board. Try again.';
+    $('library-status').textContent = 'Could not create the board. Wait for any current edits to save and try again.';
+  } finally {
+    button.disabled = false;
+  }
+});
+$('join-board').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  try {
+    const link = new URL($('join-board-url').value.trim());
+    const token = new URLSearchParams(link.hash.slice(1)).get('board');
+    if (link.origin !== location.origin || link.pathname !== location.pathname || !tokenPattern.test(token ?? '')) throw new Error('Invalid link');
+    const view = /^v_[a-f0-9]{64}$/.test(token);
+    await requestJSON((view ? '/api/view/' : '/api/boards/') + token);
+    await flushBoard();
+    location.assign(boardURL(token));
+  } catch {
+    $('library-status').textContent = 'This invite could not be opened. Paste a board link from this Papertrail site.';
   } finally {
     button.disabled = false;
   }
