@@ -4,6 +4,11 @@ All entries below are based on the repository's recorded commit history. No form
 
 ## 8 December 2026
 
+### Local application download
+- Added a Windows downloader that fetches the current source ZIP and does not overwrite existing installations.
+- Added a double-click Windows launcher and a cross-platform Python launcher that opens the browser after the local server starts.
+- Added download-first instructions and installer regression checks. Python 3.10+ remains a prerequisite.
+
 ### Repository maintenance
 - Reorganised the README, local setup instructions and direct source ZIP download.
 - Preserved the existing testing record and added a pending regression checklist.
