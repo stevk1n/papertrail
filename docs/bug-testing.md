@@ -49,6 +49,17 @@ These checks are proposed for subsequent builds, not newly verified results. Rec
 | PT-12 | Check mobile layout and keyboard controls | Board remains usable | Not run |
 | PT-13 | Run hosted build and apply migrations to an isolated database | Build succeeds and schema initialises | Not run |
 
+## Downloader and launcher checks — pending
+
+| ID | Check | Expected result | Status |
+| --- | --- | --- | --- |
+| PT-14 | Fresh Windows installation from downloader | ZIP downloaded and extracted to local app data; launcher opens browser | Not run |
+| PT-15 | Reopen downloader with existing installation | Existing app starts; database and files remain untouched | Not run |
+| PT-16 | Run launcher without supported Python | Clear prerequisite message; no false success | Not run |
+| PT-17 | Launch when port is already occupied | Clear error; unrelated service is not opened | Not run |
+| PT-18 | Launch from extracted ZIP on Windows and macOS/Linux | Server starts and opens browser once ready | Not run |
+| PT-19 | Interrupt download or use invalid archive | Clear failure; temporary files cleaned up; prior install untouched | Not run |
+
 ## Reporting a bug
 
 Open a [GitHub issue](https://github.com/stevk1n/papertrail/issues/new) with:
