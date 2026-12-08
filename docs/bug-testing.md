@@ -1,4 +1,10 @@
-# Papertrail account and collaboration test log
+# Papertrail — testing and bug log
+
+[Back to README](../README.md) · [Changelog](../CHANGELOG.md) · [Report an issue](https://github.com/stevk1n/papertrail/issues/new)
+
+## Recorded test session — 8 December 2026
+
+Source baseline: [fab149a](https://github.com/stevk1n/papertrail/commit/fab149a5ee5905a81a3a9e578ce6e44cb680e735).
 
 Tested 8 December 2026 in the review environment. It runs the hosted Worker code against an isolated SQLite database through a D1-compatible test adapter. The preview uses demo identities for Alex and Sam. The live board database and GitHub repository were not changed by these tests.
 
@@ -22,3 +28,37 @@ Tested 8 December 2026 in the review environment. It runs the hosted Worker code
 ## Scope
 
 Demo accounts validate application-level identity separation, account recovery, and collaboration. This preview does not perform a real ChatGPT sign-in. Board links grant the access shown in the Share dialog. Signing out does not revoke an edit link that was already shared.
+
+## Regression checklist — pending fresh execution
+
+These checks are proposed for subsequent builds, not newly verified results. Record the commit, browser/OS, deployment type and outcome for each run.
+
+| ID | Check | Expected result | Status |
+| --- | --- | --- | --- |
+| PT-01 | Download ZIP, extract and start Python server | Board opens at localhost:3000 | Not run |
+| PT-02 | Create, resize, move and complete notes; reload | Changes persist | Not run |
+| PT-03 | Search, filter, duplicate, undo and redo | Correct items and edit history | Not run |
+| PT-04 | Export JSON and import into a separate board | Copy matches original | Not run |
+| PT-05 | Switch boards immediately after editing | Pending edits persist or switching is blocked | Not run |
+| PT-06 | Sign in as separate accounts on a shared browser | Unshared boards remain separate | Not run |
+| PT-07 | Open account on another device | Most recent board is restored | Not run |
+| PT-08 | Share edit link and change board from two browsers | Both editors receive changes | Not run |
+| PT-09 | Open view-only link and attempt write | Editing disabled; write rejected | Not run |
+| PT-10 | Try malformed or external invite URL | Invalid invitation rejected | Not run |
+| PT-11 | Test real ChatGPT sign-in and optional Google OAuth separately | Correct identity and account recovery | Not run |
+| PT-12 | Check mobile layout and keyboard controls | Board remains usable | Not run |
+| PT-13 | Run hosted build and apply migrations to an isolated database | Build succeeds and schema initialises | Not run |
+
+## Reporting a bug
+
+Open a [GitHub issue](https://github.com/stevk1n/papertrail/issues/new) with:
+
+- Version or commit SHA and deployment type.
+- Browser, operating system and relevant screen size.
+- Steps to reproduce, expected result and actual result.
+- Severity and whether the issue is reproducible.
+- Sanitised screenshots or logs, if useful.
+
+Never include private board links, session tokens, account details or OAuth credentials.
+
+For each fix, link the issue and commit, record the retest environment, and mark it passed, failed or blocked only after execution.
