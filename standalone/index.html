@@ -29,6 +29,7 @@
   <section class="intro">
     <div><h1>Idea board<span>.</span></h1><p>A place to collect your thoughts and see how they fit together.</p></div>
     <div class="actions">
+      <button id="search-board" class="secondary" title="Find notes and sections (/)"><i data-icon="search"></i> Find</button>
       <button id="add-section" class="secondary"><i data-icon="section"></i> Section</button>
       <button id="connect" class="secondary" aria-pressed="false"><i data-icon="link"></i> Connect</button>
       <button id="add" class="primary"><i data-icon="plus"></i> New note</button>
@@ -39,10 +40,24 @@
     <div id="world"><div id="sections"></div><svg id="wires" aria-label="Note connections"></svg><div id="notes"></div></div>
     <div id="message" class="message" role="status" hidden></div>
     <div class="canvas-footer">
+      <div class="view-filter"><label for="note-view">Show</label><select id="note-view"><option value="all">All notes</option><option value="open">Open notes</option><option value="done">Completed notes</option></select></div>
       <div class="legend"><span>NOTE COLOR</span><div id="palette"></div></div>
       <div class="zoom"><button id="fit-board" aria-label="Fit board" title="Fit all notes and sections"><i data-icon="grid"></i></button><button id="grow" title="Add room to the right and below" aria-label="Grow board"><i data-icon="grow"></i></button><button id="minus" aria-label="Zoom out"><i data-icon="minus"></i></button><button id="reset" title="Reset zoom">100%</button><button id="plus" aria-label="Zoom in"><i data-icon="plus"></i></button></div>
     </div>
   </section>
+  <div id="undo-toast" class="undo-toast" hidden>
+    <span id="undo-message" role="status"></span>
+    <button id="undo-delete" type="button">Undo</button>
+    <button id="dismiss-undo" type="button" aria-label="Dismiss undo">×</button>
+  </div>
+  <dialog id="find-dialog">
+    <form method="dialog"><button class="dialog-close" aria-label="Close">×</button></form>
+    <h2>Find on board</h2>
+    <label class="visually-hidden" for="find-query">Search notes and sections</label>
+    <input id="find-query" type="search" placeholder="Search notes and sections…" autocomplete="off" autofocus>
+    <p id="find-status" role="status"></p>
+    <ul id="find-results"></ul>
+  </dialog>
   <dialog id="share-dialog">
     <form method="dialog"><button class="dialog-close" aria-label="Close">×</button></form>
     <h2>Invite your team</h2>

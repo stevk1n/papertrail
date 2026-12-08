@@ -11,6 +11,8 @@ const icons = {
   grip: '<path d="M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01" stroke-width="3"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   square: '<rect x="5" y="5" width="14" height="14" rx="3"/>',
+  search: '<circle cx="10.7" cy="10.7" r="5.6"/><path d="m15 15 4.5 4.5"/>',
+  copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
   delete: '<path d="M5 7h14M9 7V4h6v3m2 0-1 13H8L7 7m3 4v5m4-5v5"/>',
 };
 const icon = name => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icons[name] + '</svg>';
@@ -98,12 +100,16 @@ let source = null;
 let connecting = false;
 let front = 1;
 let drag = null;
+let noteView = 'all';
+let undoRemoval = null;
+let spotlight = null;
 
 function save() {
   sizeCanvas();
   storeBoard();
   scheduleSync();
   updateProgress();
+  refreshView();
 }
 
 function updateProgress() {
@@ -136,7 +142,7 @@ function drawLinks() {
   for (const [from, to] of board.links) {
     const a = board.notes.find(note => note.id === from);
     const b = board.notes.find(note => note.id === to);
-    if (!a || !b) continue;
+    if (!a || !b || !noteVisible(a) || !noteVisible(b)) continue;
     const x1 = a.x + a.width / 2;
     const y1 = a.y + a.height / 2;
     const x2 = b.x + b.width / 2;
@@ -253,12 +259,98 @@ function sectionNotes(section) {
   });
 }
 
+function noteVisible(note) {
+  return noteView === 'all' || (noteView === 'done') === !!note.done;
+}
+
+function refreshView() {
+  const notes = new Map(board.notes.map(note => [note.id, note]));
+  for (const element of notesLayer.children) {
+    const note = notes.get(element.dataset.id);
+    if (note) element.hidden = !noteVisible(note);
+  }
+  if (noteView !== 'all') {
+    if (active && !noteVisible(notes.get(active) ?? {})) {
+      active = null;
+      updatePalette();
+    }
+    if (source && !noteVisible(notes.get(source) ?? {})) setConnectionMode(false);
+  }
+  drawLinks();
+  if ($('find-dialog').open) renderFind();
+}
+
+function setView(value) {
+  noteView = value;
+  $('note-view').value = value;
+  refreshView();
+}
+
+function offerUndo(message, restore) {
+  undoRemoval = restore;
+  $('undo-toast').hidden = false;
+  $('undo-message').textContent = message;
+}
+
+function dismissUndo() {
+  undoRemoval = null;
+  $('undo-toast').hidden = true;
+}
+
+function centerItem(item, selector) {
+  sizeCanvas();
+  const element = canvas.querySelector(selector + '[data-id="' + CSS.escape(item.id) + '"]');
+  canvas.scrollTo({
+    left: Math.max(0, (item.x + item.width / 2) * zoom - canvas.clientWidth / 2),
+    top: Math.max(0, (item.y + item.height / 2) * zoom - canvas.clientHeight / 2),
+  });
+  spotlight?.classList.remove('spotlight');
+  spotlight = element;
+  element.classList.add('spotlight');
+  element.querySelector('.note-title, .section-name').focus({preventScroll:true});
+}
+
+function renderFind() {
+  const query = $('find-query').value.trim().toLowerCase();
+  const matches = [
+    ...board.notes.map(item => ({item, label:item.title || 'Untitled note', kind:item.done ? 'Completed note' : 'Note', selector:'.note'})),
+    ...board.sections.map(item => ({item, label:item.name || 'Untitled section', kind:'Section', selector:'.board-section'})),
+  ].filter(match => match.label.toLowerCase().includes(query));
+  const list = $('find-results');
+  list.replaceChildren();
+  $('find-status').textContent = !matches.length ? 'No matches' : matches.length > 30
+    ? 'Showing 30 of ' + matches.length + ' results' : matches.length + (matches.length === 1 ? ' result' : ' results');
+  for (const {item, label, kind, selector} of matches.slice(0, 30)) {
+    const entry = document.createElement('li');
+    const button = document.createElement('button');
+    const name = document.createElement('span');
+    const type = document.createElement('small');
+    name.textContent = label;
+    type.textContent = kind;
+    button.append(name, type);
+    button.addEventListener('click', () => {
+      $('find-dialog').close();
+      if (selector === '.note' && !noteVisible(item)) setView('all');
+      centerItem(item, selector);
+    });
+    entry.append(button);
+    list.append(entry);
+  }
+}
+
+function openFind() {
+  if ($('find-dialog').open) return;
+  $('find-dialog').showModal();
+  renderFind();
+  $('find-query').select();
+}
+
 function mountNote(note) {
   const element = document.createElement('article');
   element.className = 'note';
   element.dataset.id = note.id;
   element.dataset.color = note.color;
-  element.innerHTML = '<div class="note-top"><button class="check"></button><span class="handle" title="Drag to move">' + icon('grip') + '</span><button class="delete" aria-label="Delete note">' + icon('delete') + '</button></div>' +
+  element.innerHTML = '<div class="note-top"><button class="check"></button><span class="handle" title="Drag to move">' + icon('grip') + '</span><div class="note-actions"><button class="duplicate" aria-label="Duplicate note" title="Duplicate note">' + icon('copy') + '</button><button class="delete" aria-label="Delete note">' + icon('delete') + '</button></div></div>' +
     '<div class="note-title" contenteditable="plaintext-only" role="textbox" aria-multiline="true" aria-label="Note text" data-placeholder="Write an idea…"></div>' +
     '<button class="note-resize" aria-label="Resize note" title="Drag or use arrow keys to resize">' + icon('grow') + '</button>';
   position(element, note);
@@ -269,13 +361,32 @@ function mountNote(note) {
     setNoteCheck(element, note.done);
     save();
   });
+  element.querySelector('.duplicate').addEventListener('click', () => {
+    const copy = {...note, id:crypto.randomUUID(), done:false, x:note.x+27, y:note.y+27};
+    while (board.notes.some(item => Math.abs(item.x - copy.x) < 18 && Math.abs(item.y - copy.y) < 18)) {
+      copy.x += 27;
+      copy.y += 27;
+    }
+    board.notes.push(copy);
+    mountNote(copy);
+    if (!noteVisible(copy)) setView('all');
+    save();
+    centerItem(copy, '.note');
+  });
   element.querySelector('.delete').addEventListener('click', () => {
+    const links = board.links.filter(link => link.includes(note.id));
+    offerUndo('Note deleted', () => {
+      if (board.notes.some(item => item.id === note.id)) return;
+      board.notes.push(note);
+      const noteIds = new Set(board.notes.map(item => item.id));
+      board.links.push(...links.filter(link => link.every(id => noteIds.has(id))));
+      mountNote(note);
+    });
     board.notes = board.notes.filter(item => item.id !== note.id);
     board.links = board.links.filter(link => !link.includes(note.id));
     if (active === note.id) active = null;
     element.remove();
     updatePalette();
-    drawLinks();
     save();
   });
   const editor = element.querySelector('.note-title');
@@ -388,6 +499,11 @@ function mountSection(section) {
     if (event.key === 'Enter') input.blur();
   });
   element.querySelector('.section-delete').addEventListener('click', () => {
+    offerUndo('Section removed', () => {
+      if (board.sections.some(item => item.id === section.id)) return;
+      board.sections.push(section);
+      mountSection(section);
+    });
     board.sections = board.sections.filter(item => item !== section);
     element.remove();
     save();
@@ -478,6 +594,7 @@ for (const [index, color] of colors.entries()) {
 }
 $('add').addEventListener('click', () => {
   setConnectionMode(false);
+  if (noteView === 'done') setView('all');
   const x = (canvas.scrollLeft + 22) / zoom;
   const y = (canvas.scrollTop + 37) / zoom;
   const note = {id: crypto.randomUUID(), x, y, color: defaultColor, title: '', width: 236, height: 169};
@@ -562,12 +679,35 @@ $('grow').addEventListener('click', () => {
 let expansionNotice;
 $('connect').addEventListener('click', () => setConnectionMode(!connecting));
 canvas.addEventListener('pointerdown', event => {
+  if (spotlight && !spotlight.contains(event.target)) {
+    spotlight.classList.remove('spotlight');
+    spotlight = null;
+  }
   if (event.target !== canvas && event.target !== $('extent')) return;
   active = null;
   updatePalette();
 });
+$('search-board').addEventListener('click', openFind);
+$('find-query').addEventListener('input', renderFind);
+$('find-query').addEventListener('keydown', event => {
+  if (event.key !== 'Enter') return;
+  event.preventDefault();
+  $('find-results').querySelector('button')?.click();
+});
+$('note-view').addEventListener('change', event => setView(event.target.value));
+$('dismiss-undo').addEventListener('click', dismissUndo);
+$('undo-delete').addEventListener('click', () => {
+  undoRemoval?.();
+  dismissUndo();
+  save();
+});
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && connecting) setConnectionMode(false);
+  if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey &&
+      !event.target.closest('input,textarea,select,[contenteditable],dialog')) {
+    event.preventDefault();
+    openFind();
+  }
 });
 $('reset').addEventListener('click', fit);
 $('minus').addEventListener('click', () => { manualZoom = true; updateZoom(zoom - .1); });
@@ -695,10 +835,10 @@ function applyBoard(next) {
   board.links = next.links;
   board.width = next.width;
   board.height = next.height;
-  drawLinks();
   sizeCanvas();
   updatePalette();
   updateProgress();
+  refreshView();
 }
 
 async function requestJSON(url, payload) {

@@ -120,3 +120,24 @@ dialog label{display:block;margin-bottom:5px}
 button:disabled{opacity:.55;cursor:default}
 
 #open-team{text-decoration:none}
+.actions{flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end}
+.note-actions{display:flex;align-items:center}
+.note-actions button{width:23px}
+.note[hidden],.undo-toast[hidden]{display:none}
+.spotlight{outline:3px solid #4b7656;outline-offset:4px}
+.view-filter{order:1;display:flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid #dfe2d6;border-radius:8px;background:#fff;pointer-events:auto}
+.view-filter label{font-size:11px;color:var(--muted)}
+.view-filter select{min-width:0;padding:3px;border:0;background:transparent;color:inherit;font:600 12px "DM Sans",system-ui,sans-serif}
+.canvas-footer .zoom{order:2}
+.undo-toast{position:fixed;left:50%;bottom:20px;z-index:20;transform:translateX(-50%);display:flex;align-items:center;gap:12px;padding:8px 10px 8px 13px;border-radius:9px;background:#263e32;color:white;box-shadow:0 5px 20px #25332c42;font-size:13px;white-space:nowrap}
+.undo-toast button{border:0;border-radius:5px;background:#dcebb8;padding:5px 8px;font-weight:700}
+.undo-toast #dismiss-undo{background:transparent;color:inherit;font-size:18px;line-height:1}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#find-query{width:100%;margin-top:15px;padding:10px 11px;border:1px solid #c8d6c3;border-radius:8px;background:white;color:inherit;font:inherit}
+#find-status{margin:10px 0}
+#find-results{list-style:none;padding:0;margin:0;max-height:min(45vh,350px);overflow:auto}
+#find-results button{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;border:0;border-bottom:1px solid var(--line);background:transparent;padding:9px 6px;text-align:left}
+#find-results button:hover,#find-results button:focus-visible{background:#e8efdf}
+#find-results span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#find-results small{color:var(--muted);white-space:nowrap}
+@media(max-width:720px){.actions{justify-content:flex-start}.canvas-footer{flex-wrap:wrap}.view-filter label{display:none}}

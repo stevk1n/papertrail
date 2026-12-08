@@ -2,6 +2,13 @@
 
 Organise ideas on a collaborative Post-it board. Move and resize notes, group them into sections, connect related ideas, tick off tasks, and export a JSON backup.
 
+## Board shortcuts
+
+- Press `/` or select **Find** to jump to a note or section. Press Enter to open the first match.
+- Use **Show** to switch between all notes, open notes, and completed notes.
+- Use the copy icon on a note to duplicate its text, colour, and size into a new open note.
+- Select **Undo** after deleting a note or section. Undo restores the latest deletion from this tab, including a note’s links to items still on the board.
+
 ## Run locally
 
 Requires Python 3.10 or newer. From the project directory:
